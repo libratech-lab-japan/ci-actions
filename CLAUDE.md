@@ -1,6 +1,6 @@
 # CLAUDE.md — ci-actions
 
-複数のリポジトリの CI が共有する composite action 集。使い方と入出力は `README.md`、CI の手順は `.github/workflows/ci.yml` が正本。
+複数のリポジトリの CI が共有する composite action 集。使い方と入出力は `README.md`、CI の環境の用意は `.github/workflows/ci.yml`、検査の中身は `package.json` が正本。
 
 ## 変えるときに守ること
 
@@ -17,15 +17,13 @@
 
 ## 検証
 
-リポジトリのルートで実行し、すべて exit 0 になること。bash は 5 系を使う（3.2 ではテストが落ちる）。最後の行は PyYAML が要る。
+リポジトリのルートで実行し、exit 0 になること。中身は `package.json` の scripts が正本で、CI も同じものを呼ぶ。
 
 ```bash
-actionlint
-git ls-files '*.sh' -z | xargs -0 shellcheck -S warning
-git ls-files -z '*.test.sh' | xargs -0 -n1 bash
-git ls-files -z '*.test.mjs' | xargs -0 node --test
-python3 -c 'import glob, yaml; assert all(yaml.safe_load(open(f))["runs"]["using"] == "composite" for f in glob.glob("*/action.yml"))'
+npm run check
 ```
+
+`actionlint`・`shellcheck`・`node`・PyYAML 入りの `python3` が要る。依存パッケージは無いので `npm install` はしない。テストは PATH の `bash` が 5 系である必要がある（3.2 では落ちる。macOS で `/bin` が先なら `PATH="/opt/homebrew/bin:$PATH" npm run check`）。検査の対象は git が追跡しているファイルなので、新しいファイルは `git add` してから流す。
 
 ## 進め方
 

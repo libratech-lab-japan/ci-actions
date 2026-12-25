@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "check": "npm run lint:actions && npm run lint:action-yml && npm run lint:sh && npm test",
+    "lint:actions": "actionlint",
+    "lint:action-yml": "python3 -c 'import glob, sys, yaml; files = sorted(glob.glob(\"*/action.yml\")); bad = [f for f in files if yaml.safe_load(open(f)).get(\"runs\", {}).get(\"using\") != \"composite\"]; sys.exit(\"action.yml が 0 件\") if not files else sys.exit(\"composite action でない: \" + \", \".join(bad)) if bad else print(len(files), \"action.yml parsed\")'",
+    "lint:sh": "files=$(git ls-files '*.sh'); [ -n \"$files\" ] || { echo '*.sh が 0 件' >&2; exit 1; }; shellcheck -S warning $files",
+    "test": "npm run test:sh && npm run test:node",
+    "test:sh": "bash -c '((BASH_VERSINFO[0] >= 5))' || { echo 'bash 5 以上が要る（PATH の先頭側に置く）' >&2; exit 1; }; files=$(git ls-files '*.test.sh'); [ -n \"$files\" ] || { echo '*.test.sh が 0 件' >&2; exit 1; }; fail=0; count=0; for t in $files; do echo \"${GITHUB_ACTIONS:+::group::}$t\"; bash \"$t\" || fail=1; count=$((count + 1)); echo \"${GITHUB_ACTIONS:+::endgroup::}\"; done; echo \"shell test files: $count\"; exit $fail",
+    "test:node": "files=$(git ls-files '*.test.mjs'); [ -n \"$files\" ] || { echo '*.test.mjs が 0 件' >&2; exit 1; }; set -- $files; echo \"node test files: $#\"; node --test \"$@\""
+  }
+}
