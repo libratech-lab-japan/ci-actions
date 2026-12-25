@@ -1,6 +1,7 @@
 name: gitleaks
 
-# 公開リポジトリに秘密情報を誤って commit したときに止める。全履歴を gitleaks で調べ、1 件でも見つかれば失敗する。
+# 公開リポジトリに秘密情報を誤って commit したときに気付く。取得した全ブランチと全タグの履歴を gitleaks で調べ、
+# ファイルの差分に 1 件でも見つかれば失敗する（コミットメッセージは調べない）。
 # gitleaks の版とチェックサムは、下の Install gitleaks の env で固定する（上げるときは 2 つとも直す）。
 on:
   pull_request:
@@ -36,5 +37,8 @@ jobs:
           echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${tarball}" | sha256sum -c -
           tar -xzf "${RUNNER_TEMP}/${tarball}" -C "${RUNNER_TEMP}" gitleaks
 
+      # 既定ではマージコミットの差分を調べないので、--diff-merges で、マージの中だけで入った変更も対象にする。
       - name: gitleaks
-        run: '"${RUNNER_TEMP}/gitleaks" git . --redact --no-banner'
+        run: |
+          "${RUNNER_TEMP}/gitleaks" git . --redact --no-banner \
+            --log-opts='--all --full-history --diff-merges=first-parent'
