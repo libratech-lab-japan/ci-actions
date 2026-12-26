@@ -68,13 +68,13 @@ composite action の step に書いた `uses: ./path` は、アクションの�
 | `scripts/ci-runner/lockfile-drift.mjs` | notify-lockfile-drift・restore-pnpm-turbo-cache |
 | `scripts/ci-runner/runner-base-decision.sh`・`runner-verify-dispatch.sh` | runner-verify-and-recover |
 | `scripts/ci/lib/framework-registry-login.mjs`・`aws-sigv4.mjs`・`aws-oidc.mjs` | framework-registry-login |
-| `scripts/ci/lib/turbo-remote-cache.mjs`・`aws-oidc.mjs` | connect-turbo-remote-cache |
+| `scripts/ci/lib/turbo-remote-cache.mjs`・`aws-sigv4.mjs`・`aws-oidc.mjs` | connect-turbo-remote-cache |
 
 Slack へ送るアクションは、入力 `customer`（と `environment`）を渡すと本文の 1 行目の先頭に `[顧客/環境]` を付けます（省けば v0.1.0 までと同じ本文）。`channel-kind`（`incident`・`billing`・`ci`・`digest`）は webhook のチャンネルの種別で、メンションの規則（`incident` の critical に `<!channel>`、`billing` の critical と warning に `<!here>`）に使います。書式と引数は `scripts/actions/slack-notify.sh` の冒頭にあります。webhook の URL はログにも失敗の文言にも出しません（`tests/slack-notify.test.sh`）。
 
 ## 前提条件（入力以外）
 
-ランナーには bash・jq・node・gh（GitHub CLI）が要ります。AWS を呼ぶアクションは aws CLI も要ります。
+ランナーには bash・jq・node・gh（GitHub CLI）が要ります。aws CLI も要るアクションは、下の表に書きます。
 
 | アクション | 呼び出し元 job の permissions | そのほかの前提 |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Slack へ送るアクションは、入力 `customer`（と `environment`）を�
 | window-deadman-heartbeat | `id-token: write` | aws CLI |
 | runner-verify-and-recover | `actions: write`・`id-token: write` | aws CLI。`verify-workflow` のワークフローが `correlation_id` 入力を受けて run の表示名の末尾に付けること |
 | runner-codebuild-run | - | aws CLI と CodeBuild を呼べる認証情報 |
-| connect-turbo-remote-cache | - | aws CLI と SSM を読めるランナーのロール。SSM パラメータのルートは入力 `parameter-root` か job の `env.TURBO_REMOTE_CACHE_PARAMETER_ROOT`（どちらも空なら接続しない・fail-open） |
+| connect-turbo-remote-cache | - | SSM を読めるランナーのロール。コンテナ認証情報（`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`）があれば Node から直接 SSM を読み、無いランナーでは aws CLI を使う。SSM パラメータのルートは入力 `parameter-root` か job の `env.TURBO_REMOTE_CACHE_PARAMETER_ROOT`（どちらも空なら接続しない・fail-open） |
 | notify-unverified-merges | `pull-requests: read`・`actions: read` | 判定スクリプトは同梱しない。`audit-script` に呼び出し側のスクリプトのパスを渡す（`--payload-out <file> --run-url <url>` を受け、Slack の payload を書く）。job の `env.SLACK_WEBHOOK_URL` |
 
 ## 入力と出力の一覧

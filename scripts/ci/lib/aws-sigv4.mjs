@@ -1,6 +1,6 @@
 /**
  * AWS Signature Version 4 の最小実装。node 標準の node:crypto だけで動き、aws CLI や SDK を要しない。
- * 本文の無い（または空の）リクエストを、host・x-amz-date（・x-amz-security-token）だけを署名対象にして署名する。
+ * 署名の対象は host・x-amz-date（・x-amz-security-token）と、headers で渡したヘッダー。
  */
 import { createHash, createHmac } from 'node:crypto';
 
@@ -13,6 +13,7 @@ const encodeRfc3986 = s =>
   );
 
 /**
+ * headers のキーは大文字と小文字を区別しない。値は前後や途中に余分な空白を含めずに渡す（正規化しない）。
  * @returns {Record<string, string>} fetch へそのまま渡せる署名済みヘッダー（小文字のキー）
  */
 export function signRequest({
@@ -21,13 +22,20 @@ export function signRequest({
   region,
   service,
   credentials,
+  headers: extraHeaders = {},
   body = '',
   date = new Date(),
 }) {
   const u = new URL(url);
   const amzDate = date.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const day = amzDate.slice(0, 8);
-  const headers = { host: u.host, 'x-amz-date': amzDate };
+  const headers = {
+    ...Object.fromEntries(
+      Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), v])
+    ),
+    host: u.host,
+    'x-amz-date': amzDate,
+  };
   if (credentials.sessionToken)
     headers['x-amz-security-token'] = credentials.sessionToken;
   const signedHeaders = Object.keys(headers).sort().join(';');

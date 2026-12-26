@@ -72,3 +72,26 @@ test('返すヘッダーに host を含めない（fetch が URL から付ける
   );
   assert.match(h.authorization, /SignedHeaders=host;x-amz-date,/);
 });
+
+// 期待値は独立した実装（@smithy/signature-v4 5.7.5）に同じ入力を渡して得た。
+test('headers で渡したヘッダーを署名の対象に含め、小文字のキーで返す', () => {
+  const h = signRequest({
+    method: 'POST',
+    url: 'https://ssm.ap-northeast-1.amazonaws.com/',
+    region: 'ap-northeast-1',
+    service: 'ssm',
+    credentials: { ...VANILLA_CREDS, sessionToken: 'SESSION' },
+    headers: {
+      'Content-Type': 'application/x-amz-json-1.1',
+      'X-Amz-Target': 'AmazonSSM.GetParameter',
+    },
+    body: '{"Name":"/r/turbo-remote-cache/read-token","WithDecryption":true}',
+    date: new Date('2026-12-25T00:00:00Z'),
+  });
+  assert.equal(h['x-amz-target'], 'AmazonSSM.GetParameter');
+  assert.equal(h['content-type'], 'application/x-amz-json-1.1');
+  assert.equal(
+    h.authorization,
+    'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261225/ap-northeast-1/ssm/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-amz-target, Signature=f9dc205c78d7a080c81b172464ebead01b6894bf1645f2e3e53b70d9f9be4661'
+  );
+});
