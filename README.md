@@ -87,7 +87,7 @@ Slack へ送るアクションは、入力 `customer`（と `environment`）を�
 | window-deadman-heartbeat | `id-token: write` | aws CLI |
 | runner-verify-and-recover | `actions: write`・`id-token: write` | aws CLI。`verify-workflow` のワークフローが `correlation_id` 入力を受けて run の表示名の末尾に付けること |
 | runner-codebuild-run | - | aws CLI と CodeBuild を呼べる認証情報 |
-| connect-turbo-remote-cache | - | SSM を読めるランナーのロール。コンテナ認証情報（`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`）があれば Node から直接 SSM を読み、無いランナーでは aws CLI を使う。SSM パラメータのルートは入力 `parameter-root` か job の `env.TURBO_REMOTE_CACHE_PARAMETER_ROOT`（どちらも空なら接続しない・fail-open） |
+| connect-turbo-remote-cache | - | SSM を読めるランナーのロール。コンテナ認証情報（`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`）があれば、環境変数の AWS の鍵より優先して使い、Node から直接 SSM を読む（再試行はしない）。無いランナーでは aws CLI を使う。SSM パラメータのルートは入力 `parameter-root` か job の `env.TURBO_REMOTE_CACHE_PARAMETER_ROOT`（どちらも空なら接続しない・fail-open） |
 | notify-unverified-merges | `pull-requests: read`・`actions: read` | 判定スクリプトは同梱しない。`audit-script` に呼び出し側のスクリプトのパスを渡す（`--payload-out <file> --run-url <url>` を受け、Slack の payload を書く）。job の `env.SLACK_WEBHOOK_URL` |
 
 ## 入力と出力の一覧

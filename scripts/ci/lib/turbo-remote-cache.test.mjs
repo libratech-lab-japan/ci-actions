@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { signRequest } from './aws-sigv4.mjs';
 import {
   connectCiRemoteCache,
   fetchCiSsmParameter,
@@ -258,4 +259,55 @@ test('readOnly（アクションの呼び方）: 書き込みロールの条件�
   assert.equal(viaCli.execCalls.length, 2);
   assert.equal(viaCli.ssmCalls.length, 0);
   assert.doesNotMatch(viaCli.output, /::warning::/);
+});
+
+test('既定の取得関数: 差し替えなしで fetch の経路を通り、AWS_REGION の SSM へ、送る本文を署名して呼ぶ', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', fakeAwsFetch(calls));
+  let published = null;
+  const mode = await connectCiRemoteCache({
+    processEnv: {
+      ...CONTAINER_ENV,
+      AWS_REGION: 'us-west-2',
+      TURBO_REMOTE_CACHE_PARAMETER_ROOT: '/r',
+    },
+    readOnly: true,
+    publishFn: vars => {
+      published = vars;
+    },
+    log: () => {},
+    summaryFn: () => {},
+  });
+  assert.equal(mode, 'r');
+  assert.equal(published.TURBO_TOKEN, 'read-token-value');
+
+  const ssmCalls = calls.filter(c => c.url !== CONTAINER_CREDENTIALS_URL);
+  assert.equal(ssmCalls.length, 2);
+  for (const { url, init } of ssmCalls) {
+    assert.equal(url, 'https://ssm.us-west-2.amazonaws.com/');
+    const amzDate = init.headers['x-amz-date'];
+    const expected = signRequest({
+      method: 'POST',
+      url,
+      region: 'us-west-2',
+      service: 'ssm',
+      credentials: {
+        accessKeyId: 'CONTAINER-AK',
+        secretAccessKey: 'CONTAINER-SK',
+        sessionToken: 'CONTAINER-SESSION',
+      },
+      headers: {
+        'content-type': 'application/x-amz-json-1.1',
+        'x-amz-target': 'AmazonSSM.GetParameter',
+      },
+      body: init.body,
+      date: new Date(
+        amzDate.replace(
+          /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/,
+          '$1-$2-$3T$4:$5:$6Z'
+        )
+      ),
+    });
+    assert.equal(init.headers.authorization, expected.authorization);
+  }
 });
