@@ -17,7 +17,12 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { AWS_REGION_DEFAULT, assumeRoleWithOidc } from './aws-oidc.mjs';
+import {
+  AWS_FETCH_TIMEOUT_MS,
+  AWS_REGION_DEFAULT,
+  assumeRoleWithOidc,
+} from './aws-oidc.mjs';
+import { signRequest } from './aws-sigv4.mjs';
 
 // SSM パラメータの接尾辞はキャッシュサーバー側の設定と揃える。ルートはスクリプトに直書きせず、
 // 呼び出し側が env（TURBO_REMOTE_CACHE_PARAMETER_ROOT）で渡す。SSM はランナーのロールで読むので、
@@ -100,6 +105,88 @@ export function fetchSsmParameter(
       timeout: SSM_GET_PARAMETER_TIMEOUT_MS,
     }
   ).trim();
+}
+
+/**
+ * AWS のエンドポイントを fetch で呼び、JSON を返す。
+ * 失敗は status と code（`<label>:<原因>`）だけを持つ例外にし、応答本文と元の文言は載せない。
+ */
+async function fetchAwsJson(label, url, init, fetchFn) {
+  const failure = (cause, status) =>
+    Object.assign(new Error(`${label} request failed`), {
+      code: `${label}:${cause}`,
+      ...(status ? { status } : {}),
+    });
+  let res;
+  let json;
+  try {
+    res = await fetchFn(url, {
+      ...init,
+      signal: AbortSignal.timeout(AWS_FETCH_TIMEOUT_MS),
+    });
+    if (res.ok) json = await res.json();
+  } catch (error) {
+    throw failure(error?.cause?.code ?? error?.name ?? 'unknown');
+  }
+  if (!res.ok) throw failure('http', res.status);
+  return json;
+}
+
+/** コンテナ認証情報（ランナーのロール）を、ランナーの認証情報エンドポイントから読む。 */
+async function fetchContainerCredentials(relativeUri, fetchFn) {
+  const json = await fetchAwsJson(
+    'container-credentials',
+    `http://169.254.170.2${relativeUri}`,
+    {},
+    fetchFn
+  );
+  return {
+    accessKeyId: json.AccessKeyId,
+    secretAccessKey: json.SecretAccessKey,
+    sessionToken: json.Token,
+  };
+}
+
+/**
+ * CI で SSM パラメータを読む。aws CLI は初回の起動に 10 秒以上かかるため、fetch で直接呼ぶ。
+ * AWS_CONTAINER_CREDENTIALS_RELATIVE_URI が無い環境では aws CLI で読む。
+ * fetch の失敗を aws CLI で取り直さない（経路が壊れても接続できてしまい、遅さに気づけなくなる）。
+ * @param {string} name
+ * @param {{ decrypt: boolean, env: NodeJS.ProcessEnv,
+ *   credentials?: { accessKeyId: string, secretAccessKey: string, sessionToken: string },
+ *   fetchFn?: typeof fetch, exec?: typeof execFileSync }} opts
+ *   credentials は assume した認証情報。省略するとコンテナ認証情報を使う。fetchFn と exec はテストで差し替える注入口
+ */
+export async function fetchCiSsmParameter(
+  name,
+  { decrypt, env, credentials, fetchFn = fetch, exec }
+) {
+  const relativeUri = env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI;
+  if (!relativeUri) return fetchSsmParameter(name, { decrypt, env, exec });
+
+  const region = env.AWS_REGION ?? AWS_REGION_DEFAULT;
+  const url = `https://ssm.${region}.amazonaws.com/`;
+  const body = JSON.stringify({ Name: name, WithDecryption: decrypt });
+  const headers = signRequest({
+    method: 'POST',
+    url,
+    region,
+    service: 'ssm',
+    credentials:
+      credentials ?? (await fetchContainerCredentials(relativeUri, fetchFn)),
+    headers: {
+      'content-type': 'application/x-amz-json-1.1',
+      'x-amz-target': 'AmazonSSM.GetParameter',
+    },
+    body,
+  });
+  const json = await fetchAwsJson(
+    'ssm',
+    url,
+    { method: 'POST', headers, body },
+    fetchFn
+  );
+  return (json.Parameter?.Value ?? '').trim();
 }
 
 /** 認証情報の取得元を切り分けるため、有無だけを出す環境変数（値は出さない）。 */
@@ -263,7 +350,7 @@ export async function connectCiRemoteCache({
   processEnv = process.env,
   assumeWriterRoleFn = arn =>
     assumeWriterRoleWithOidc(arn, { env: processEnv }),
-  fetchParameterFn = fetchSsmParameter,
+  fetchParameterFn = fetchCiSsmParameter,
   publishFn = vars => publishToGithubEnv(vars, processEnv),
   log = msg => process.stdout.write(`${msg}\n`),
   summaryFn = line => appendStepSummary(line, processEnv),
@@ -276,11 +363,12 @@ export async function connectCiRemoteCache({
     summaryFn(`:warning: ${MISSING_ROOT_MESSAGE}`);
     return 'none';
   }
-  const fetchAll = (tokenName, env) => {
-    const get = (name, decrypt) => fetchParameterFn(name, { decrypt, env });
+  const fetchAll = async (tokenName, env, credentials) => {
+    const get = (name, decrypt) =>
+      fetchParameterFn(name, { decrypt, env, credentials });
     const vars = {
-      TURBO_API: get(names.apiUrl, false).replace(/\/+$/, ''),
-      TURBO_TOKEN: get(tokenName, true),
+      TURBO_API: (await get(names.apiUrl, false)).replace(/\/+$/, ''),
+      TURBO_TOKEN: await get(tokenName, true),
     };
     if (Object.values(vars).some(v => !v))
       throw new Error('empty parameter value');
@@ -297,10 +385,15 @@ export async function connectCiRemoteCache({
     const started = now();
     try {
       const creds = await assumeWriterRoleFn(writerRoleArn);
-      const vars = fetchAll(names.writeToken, {
-        ...processEnv,
-        ...creds,
-      });
+      const vars = await fetchAll(
+        names.writeToken,
+        { ...processEnv, ...creds },
+        {
+          accessKeyId: creds.AWS_ACCESS_KEY_ID,
+          secretAccessKey: creds.AWS_SECRET_ACCESS_KEY,
+          sessionToken: creds.AWS_SESSION_TOKEN,
+        }
+      );
       publishFn({ ...vars, TURBO_REMOTE_CACHE_MODE: 'rw' });
       log(
         `turbo remote cache: mode=rw (ssm ${formatSeconds(now() - started)})`
@@ -314,7 +407,7 @@ export async function connectCiRemoteCache({
   }
   const started = now();
   try {
-    const vars = fetchAll(names.readToken, processEnv);
+    const vars = await fetchAll(names.readToken, processEnv);
     publishFn({
       ...vars,
       TURBO_REMOTE_CACHE_MODE: 'r',
