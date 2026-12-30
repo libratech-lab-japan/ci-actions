@@ -1,6 +1,6 @@
 # libratech-ci-actions
 
-GitHub Actions の composite action 集です。CodeBuild のランナー切替・Slack 通知・CI の窓（定時実行）の判定・pnpm と turbo のキャッシュ・ツールチェーンの準備・依存脆弱性スキャンを扱います。
+GitHub Actions の composite action 集です。CodeBuild のランナー切替・Slack 通知・CI の窓（定時実行）の判定・pnpm と turbo のキャッシュ・ツールチェーンの準備・依存脆弱性スキャン・CodeArtifact へのログインを扱います。
 
 ## 使い方
 
@@ -54,7 +54,7 @@ composite action の step に書いた `uses: ./path` は、アクションの�
 
 完全修飾の自己参照（`libratech-lab-japan/ci-actions/<action>@<SHA>`）は、呼び出し側が固定した SHA と別の版を呼ぶことになるため採りません。呼び出し側のワークスペースへアクションを複製する方式も、呼び出し側のファイルを汚すため採りません。
 
-本リポジトリでは、他のアクションからも使う処理を `scripts/` のスクリプトに置き、各 step から `bash "$GITHUB_ACTION_PATH/../scripts/..."` で呼びます。`GITHUB_ACTION_PATH` はランナーが composite action の各 step に渡す環境変数で、呼び出し側が固定した SHA のアクションのディレクトリを指します（container job ではコンテナ内のパスに変換されます）。同梱スクリプトも同じ版になります。式の `github.action_path` は container job でホスト側のパスのままになることがあるため使いません。
+本リポジトリでは、他のアクションからも使う処理を `scripts/` のスクリプトに置き、各 step から `bash "$GITHUB_ACTION_PATH/../scripts/..."`（`.mjs` は `node`）で呼びます。`GITHUB_ACTION_PATH` はランナーが composite action の各 step に渡す環境変数で、呼び出し側が固定した SHA のアクションのディレクトリを指します（container job ではコンテナ内のパスに変換されます）。同梱スクリプトも同じ版になります。式の `github.action_path` は container job でホスト側のパスのままになることがあるため使いません。
 
 | 同梱スクリプト | 使うアクション |
 | --- | --- |
@@ -64,7 +64,7 @@ composite action の step に書いた `uses: ./path` は、アクションの�
 | `scripts/ci/decide/ci-cadence.sh` | resolve-window-cadence |
 | `scripts/ci/decide/resolve-window-last-green-sha.sh` | resolve-window-last-green-sha |
 | `scripts/ci/stale-runs/preflight-cancel-stale-runs.sh` | preflight-cancel-stale-runs |
-| `scripts/ci/notify/window-notify-slack-payload.sh`・`scripts/lib/slack-mrkdwn.sh` | notify-window-slack-result |
+| `scripts/ci/notify/window-notify-slack-send.sh`・`window-notify-slack-payload.sh`・`scripts/lib/slack-mrkdwn.sh` | notify-window-slack-result |
 | `scripts/ci-runner/lockfile-drift.mjs` | notify-lockfile-drift・restore-pnpm-turbo-cache |
 | `scripts/ci-runner/runner-base-decision.sh`・`runner-verify-dispatch.sh` | runner-verify-and-recover |
 | `scripts/ci/lib/framework-registry-login.mjs`・`aws-sigv4.mjs`・`aws-oidc.mjs` | framework-registry-login |
@@ -74,7 +74,7 @@ Slack へ送るアクションは、入力 `customer`（と `environment`）を�
 
 ## 前提条件（入力以外）
 
-ランナーには bash・jq・node・gh（GitHub CLI）が要ります。aws CLI も要るアクションは、下の表に書きます。
+ランナーには bash・jq・node・curl・gh（GitHub CLI）が要ります。aws CLI も要るアクションは、下の表に書きます。
 
 | アクション | 呼び出し元 job の permissions | そのほかの前提 |
 | --- | --- | --- |
